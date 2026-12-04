@@ -101,6 +101,7 @@ module fpnew_divsqrt_th_64_multi #(
   logic                  [0:NUM_INP_REGS]                       inp_pipe_mask_q;
   AuxType                [0:NUM_INP_REGS]                       inp_pipe_aux_q;
   logic                  [0:NUM_INP_REGS]                       inp_pipe_vec_op_q;
+  logic                  [0:NUM_INP_REGS][1:0]                  inp_pipe_boxed_q;
   logic                  [0:NUM_INP_REGS]                       inp_pipe_valid_q;
   // Ready signal is combinatorial for all stages
   logic [0:NUM_INP_REGS] inp_pipe_ready;
@@ -114,6 +115,7 @@ module fpnew_divsqrt_th_64_multi #(
   assign inp_pipe_mask_q[0]     = mask_i;
   assign inp_pipe_aux_q[0]      = aux_i;
   assign inp_pipe_vec_op_q[0]   = vectorial_op_i;
+  assign inp_pipe_boxed_q[0]    = is_boxed_i[dst_fmt_i]; // top-level NaN-box check result (all ones if disabled)
   assign inp_pipe_valid_q[0]    = in_valid_i;
   // Input stage: Propagate pipeline ready signal to upstream circuitry
   assign in_ready_o = inp_pipe_ready[0];
@@ -138,6 +140,7 @@ module fpnew_divsqrt_th_64_multi #(
     `FFL(inp_pipe_mask_q[i+1],     inp_pipe_mask_q[i],     reg_ena, '0)
     `FFL(inp_pipe_aux_q[i+1],      inp_pipe_aux_q[i],      reg_ena, AuxType'('0))
     `FFL(inp_pipe_vec_op_q[i+1],   inp_pipe_vec_op_q[i],   reg_ena, AuxType'('0))
+    `FFL(inp_pipe_boxed_q[i+1],    inp_pipe_boxed_q[i],    reg_ena, '0)
   end
   // Output stage: assign selected pipe outputs to signals for later use
   assign operands_q = inp_pipe_operands_q[NUM_INP_REGS];
@@ -329,6 +332,11 @@ module fpnew_divsqrt_th_64_multi #(
   `FFL(divsqrt_op_q, op_q, op_starting, fpnew_pkg::DIV)
   `FFL(srcf0_q, operands_q[0], op_starting, '0)
   `FFL(srcf1_q, operands_q[1], op_starting, '0)
+  // Scalar operands: the top level has already checked the NaN-boxing (or was configured not to check it,
+  // EnableNanBox = 0). An operand it accepted is handed to the C910 1-extended so that the C910's own check
+  // agrees; an operand it rejected is handed over as it is and the C910 turns it into the canonical NaN.
+  logic [1:0] src_boxed_q;
+  `FFL(src_boxed_q, inp_pipe_boxed_q[NUM_INP_REGS], op_starting, '0)
 
   // When a lane is wider than the operation's format, vectorial operands can
   // contain neighbouring elements above the selected element. Overlapping
@@ -390,8 +398,8 @@ module fpnew_divsqrt_th_64_multi #(
     .dp_vfdsu_ex1_pipex_iid         ( '0                        ), // Don't care, used in C910
     .dp_vfdsu_ex1_pipex_imm0        ( 3'b111                    ), // Round mode, set to 3'b111 to select vfpu_yy_xx_rm signal
     .dp_vfdsu_ex1_pipex_sel         ( op_sel                    ), // 3. Select operands, start operation
-    .dp_vfdsu_ex1_pipex_srcf0       ( result_vec_op_q ? srcf0_boxed : {{(64-WIDTH){1'b1}}, srcf0_q} ), // Input for operand 0
-    .dp_vfdsu_ex1_pipex_srcf1       ( result_vec_op_q ? srcf1_boxed : {{(64-WIDTH){1'b1}}, srcf1_q} ), // Input for operand 1
+    .dp_vfdsu_ex1_pipex_srcf0       ( (result_vec_op_q | src_boxed_q[0]) ? srcf0_boxed : {{(64-WIDTH){1'b1}}, srcf0_q} ), // Input for operand 0
+    .dp_vfdsu_ex1_pipex_srcf1       ( (result_vec_op_q | src_boxed_q[1]) ? srcf1_boxed : {{(64-WIDTH){1'b1}}, srcf1_q} ), // Input for operand 1
     .dp_vfdsu_fdiv_gateclk_issue    ( 1'b1                      ), // Local clock enable (same as above)
     .dp_vfdsu_idu_fdiv_issue        ( op_starting               ), // 1. Issue fdiv (FSM in ctrl)
     .forever_cpuclk                 ( clk_i                     ), // Clock input
