@@ -128,6 +128,13 @@ This means that the `master` branch is considered stable and used to publish rel
 
 Furthermore, this repository tries to adhere to [SemVer](https://semver.org/), as outlined in the [changelog](docs/CHANGELOG.md).
 
+## CVFPU Validation and Verification
+
+The `tb/` folder contains [FlexFloat](https://github.com/oprecomp/flexfloat),
+a reference model used during early development, which is no longer
+maintained. CVFPU is verified in a dedicated UVM verification environment:
+[cvfpu-uvm](https://github.com/openhwfoundation/cvfpu-uvm).
+
 ## Licensing
 
 CVFPU is released under the *SolderPad Hardware License*, which is a permissive license based on Apache 2.0. Please refer to the [SolderPad license file](LICENSE.solderpad) for further information.
