@@ -386,7 +386,12 @@ FP8. No DivSqrt unit supports div/sqrt operations on FP8.");
 
       // Properly NaN-box or sign-extend the slice result if not in use
       assign local_result      = (lane_out_valid[lane] | ExtRegEna) ? op_result : '{default: lane_ext_bit[0]};
-      assign lane_status[lane] = (lane_out_valid[lane] | ExtRegEna) ? op_status : '0;
+      // Vectorial operations start every lane. A lane that holds no element of the result format
+      // must not add status flags (same per-lane format masks as the result packing below).
+      logic lane_holds_element;
+      assign lane_holds_element = result_fmt_is_int ? ACTIVE_INT_FORMATS[result_fmt]
+                                                    : ACTIVE_FORMATS[result_fmt];
+      assign lane_status[lane] = ((lane_out_valid[lane] | ExtRegEna) & lane_holds_element) ? op_status : '0;
 
     // Otherwise generate constant sign-extension
     end else begin : inactive_lane
