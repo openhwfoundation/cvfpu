@@ -8,13 +8,63 @@ In this sense, we interpret the "Public API" of a hardware module as its port/pa
 Versions of the IP in the same major relase are "pin-compatible" with each other. Minor relases are permitted to add new parameters as long as their default bindings ensure backwards compatibility.
 
 
-## [Unreleased]
+## [1.0.0] - 2026-12-07
 
-### Removed
-- PULP DivSqrt unit: `PULP` value of `divsqrt_unit_t`, `fpnew_divsqrt_multi` and the `fpu_div_sqrt_mvp` dependency. `THMULTI` and `TH32` remain. FP8 division and square root are no longer available in any configuration
+First release under the [OpenHW Foundation TRL-5 process](https://drive.google.com/drive/folders/1iPufM3R1HAJjBtXu56uRMKIqSabE0yI-). Verified with the [cvfpu-uvm](https://github.com/openhwfoundation/cvfpu-uvm) environment, tag `v1.0.0`.
+
+### Added
+- THMULTI DivSqrt unit from openC910: FP64, FP32, FP16 and SIMD [(#124)](https://github.com/openhwfoundation/cvfpu/pull/124), FP16ALT [(#130)](https://github.com/openhwfoundation/cvfpu/pull/130), external register enable [(#129)](https://github.com/openhwfoundation/cvfpu/pull/129)
+- `DivSqrtSel` parameter of `fpnew_top` (type `divsqrt_unit_t`) to select the DivSqrt unit [(#124)](https://github.com/openhwfoundation/cvfpu/pull/124)
+- `early_valid_o` output of `fpnew_top` to check for structural hazards [(#156)](https://github.com/openhwfoundation/cvfpu/pull/156)
+- `ADDS` operation: add/subtract with the same source format for both operands [(#114)](https://github.com/openhwfoundation/cvfpu/pull/114)
+- `vendor/README.md`: how the T-Head DivSqrt units are vendored and patched with `util/vendor.py` [(#199)](https://github.com/openhwfoundation/cvfpu/pull/199)
+- README: CVFPU Validation and Verification section [(#205)](https://github.com/openhwfoundation/cvfpu/pull/205)
+- `CONTRIBUTING.md` at the repository root [(#200)](https://github.com/openhwfoundation/cvfpu/pull/200)
 
 ### Changed
-- `divsqrt_unit_t`: `TH32` and `THMULTI` keep their encodings (1 and 2); encodings 0 (formerly `PULP`) and 3 are reserved and stop elaboration with an error
+- `fpnew_top`: the `PulpDivsqrt` parameter is replaced by `DivSqrtSel`; default is `THMULTI` [(#124)](https://github.com/openhwfoundation/cvfpu/pull/124)
+- `divsqrt_unit_t`: `TH32` and `THMULTI` keep their encodings (1 and 2); encodings 0 (formerly `PULP`) and 3 are reserved and stop elaboration with an error [(#193)](https://github.com/openhwfoundation/cvfpu/pull/193)
+- FMA: leading-zero count replaced by the CVW leading-zero anticipator [(#149)](https://github.com/openhwfoundation/cvfpu/pull/149); positive and negative sums computed in parallel [(#132)](https://github.com/openhwfoundation/cvfpu/pull/132)
+- [common_cells] Bump to v1.40.0 [(#194)](https://github.com/openhwfoundation/cvfpu/pull/194)
+- No type casts or struct member access in parameter assignments [(#127)](https://github.com/openhwfoundation/cvfpu/pull/127)
+- References updated to CVFPU and the OpenHW Foundation [(#200)](https://github.com/openhwfoundation/cvfpu/pull/200)
+
+### Removed
+- PULP DivSqrt unit: `PULP` value of `divsqrt_unit_t`, `fpnew_divsqrt_multi` and the `fpu_div_sqrt_mvp` dependency. `THMULTI` and `TH32` remain. FP8 division and square root are no longer available in any configuration [(#193)](https://github.com/openhwfoundation/cvfpu/pull/193)
+
+### Fixed
+- THMULTI DivSqrt:
+  - lane synchronization when FP16ALT or FP8 are enabled [(#126)](https://github.com/openhwfoundation/cvfpu/pull/126)
+  - NaN-boxing of narrower operands [(#160)](https://github.com/openhwfoundation/cvfpu/pull/160), [(#185)](https://github.com/openhwfoundation/cvfpu/pull/185), [(#189)](https://github.com/openhwfoundation/cvfpu/pull/189)
+  - underflow at the subnormal/normal boundary [(#157)](https://github.com/openhwfoundation/cvfpu/pull/157)
+  - width mismatch on `ct_vfdsu_top` ports [(#172)](https://github.com/openhwfoundation/cvfpu/pull/172)
+  - simulation hang after flush [(#175)](https://github.com/openhwfoundation/cvfpu/pull/175)
+  - named clear signals for FFLARNC [(#187)](https://github.com/openhwfoundation/cvfpu/pull/187)
+- DivSqrt with external register enable [(#102)](https://github.com/openhwfoundation/cvfpu/pull/102)
+- FMA:
+  - handling of the new symmetric add operation [(#122)](https://github.com/openhwfoundation/cvfpu/pull/122)
+  - non-normal addend in symmetric widening add [(#136)](https://github.com/openhwfoundation/cvfpu/pull/136)
+  - rounding mode in underflow detection [(#137)](https://github.com/openhwfoundation/cvfpu/pull/137)
+  - after-rounding underflow for narrow formats [(#190)](https://github.com/openhwfoundation/cvfpu/pull/190)
+- Conversions:
+  - infinity in F2F [(#140)](https://github.com/openhwfoundation/cvfpu/pull/140)
+  - status flags for I2F and F2I [(#125)](https://github.com/openhwfoundation/cvfpu/pull/125)
+  - sign extension after conversion and rounding [(#147)](https://github.com/openhwfoundation/cvfpu/pull/147)
+  - NV flag for FP64 to INT32 rounding to `INT32_MIN` [(#164)](https://github.com/openhwfoundation/cvfpu/pull/164)
+  - flags for negative FP to unsigned INT [(#167)](https://github.com/openhwfoundation/cvfpu/pull/167)
+  - underflow at the subnormal/normal boundary [(#168)](https://github.com/openhwfoundation/cvfpu/pull/168)
+- Not-equal compare with signaling NaNs [(#116)](https://github.com/openhwfoundation/cvfpu/pull/116)
+- Missing assignment of `lane_early_out_valid_o` [(#162)](https://github.com/openhwfoundation/cvfpu/pull/162)
+- `fpnew_pkg`: no fatal on unknown INT format, and `int_width` returns an integer [(#201)](https://github.com/openhwfoundation/cvfpu/pull/201)
+- Compilation and tool issues: illegal Verilog `'0` [(#134)](https://github.com/openhwfoundation/cvfpu/pull/134), rounding-mode pipeline split for Verilator [(#128)](https://github.com/openhwfoundation/cvfpu/pull/128), enum static cast [(#150)](https://github.com/openhwfoundation/cvfpu/pull/150), semicolon after macro [(#198)](https://github.com/openhwfoundation/cvfpu/pull/198)
+
+## [0.8.1] - 2023-08-30
+
+### Fixed
+- FMA underflow [(#95)](https://github.com/openhwgroup/cvfpu/pull/95)
+- DivSqrt underflow [(#96)](https://github.com/openhwgroup/cvfpu/pull/96)
+- Overflow flag of conversion to signed integer [(#97)](https://github.com/openhwgroup/cvfpu/pull/97)
+- Erroneous trailing semicolon [(#99)](https://github.com/openhwgroup/cvfpu/pull/99)
 
 ## [0.8.0] - 2023-06-02
 
