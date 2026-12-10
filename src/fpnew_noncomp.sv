@@ -55,7 +55,9 @@ module fpnew_noncomp #(
   // Indication of valid data in flight
   output logic                     busy_o,
   // External register enable override
-  input  logic [ExtRegEnaWidth-1:0] reg_ena_i
+  input  logic [ExtRegEnaWidth-1:0] reg_ena_i,
+  // Early valid for external structural hazard generation
+  output logic                     early_out_valid_o
 );
 
   // ----------
@@ -260,10 +262,12 @@ module fpnew_noncomp #(
     cmp_result = '0; // false
     cmp_status = '0; // no flags
 
-    // Signalling NaNs always compare as false and are illegal
-    if (signalling_nan) cmp_status.NV = 1'b1; // invalid operation
+    // Signalling NaNs always compare as false (except for "not equal" compares) and are illegal
+    if (signalling_nan) begin
+      cmp_status.NV = 1'b1; // invalid operation
+      cmp_result    = inp_pipe_rnd_mode_q[NUM_INP_REGS] == fpnew_pkg::RDN && inp_pipe_op_mod_q[NUM_INP_REGS];
     // Otherwise do comparisons
-    else begin
+    end else begin
       unique case (inp_pipe_rnd_mode_q[NUM_INP_REGS])
         fpnew_pkg::RNE: begin // Less than or equal
           if (any_operand_nan) cmp_status.NV = 1'b1; // Signalling comparison: NaNs are invalid
@@ -415,4 +419,16 @@ module fpnew_noncomp #(
   assign aux_o           = out_pipe_aux_q[NUM_OUT_REGS];
   assign out_valid_o     = out_pipe_valid_q[NUM_OUT_REGS];
   assign busy_o          = (| {inp_pipe_valid_q, out_pipe_valid_q});
+
+  // Early valid_o signal. This is used for dispatching instructions for dual-issue processor.
+  if (NUM_OUT_REGS > 0) begin
+    assign early_out_valid_o = |{out_pipe_valid_q[NUM_OUT_REGS] & ~out_pipe_ready[NUM_OUT_REGS],
+                                 out_pipe_valid_q[NUM_OUT_REGS-1]};
+  end else if (NUM_INP_REGS > 0) begin
+    assign early_out_valid_o = |{inp_pipe_valid_q[NUM_INP_REGS] & ~inp_pipe_ready[NUM_INP_REGS],
+                                 inp_pipe_valid_q[NUM_INP_REGS-1]};
+  end else begin
+    assign early_out_valid_o = 1'b0;
+  end
+
 endmodule

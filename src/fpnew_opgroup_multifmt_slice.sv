@@ -16,17 +16,17 @@
 `include "common_cells/registers.svh"
 
 module fpnew_opgroup_multifmt_slice #(
-  parameter fpnew_pkg::opgroup_e     OpGroup       = fpnew_pkg::CONV,
-  parameter int unsigned             Width         = 64,
+  parameter fpnew_pkg::opgroup_e      OpGroup       = fpnew_pkg::CONV,
+  parameter int unsigned              Width         = 64,
   // FPU configuration
-  parameter fpnew_pkg::fmt_logic_t   FpFmtConfig   = '1,
-  parameter fpnew_pkg::ifmt_logic_t  IntFmtConfig  = '1,
-  parameter logic                    EnableVectors = 1'b1,
-  parameter logic                    PulpDivsqrt   = 1'b1,
-  parameter int unsigned             NumPipeRegs   = 0,
-  parameter fpnew_pkg::pipe_config_t PipeConfig    = fpnew_pkg::BEFORE,
-  parameter logic                    ExtRegEna     = 1'b0,
-  parameter type                     TagType       = logic,
+  parameter fpnew_pkg::fmt_logic_t    FpFmtConfig   = '1,
+  parameter fpnew_pkg::ifmt_logic_t   IntFmtConfig  = '1,
+  parameter logic                     EnableVectors = 1'b1,
+  parameter fpnew_pkg::divsqrt_unit_t DivSqrtSel    = fpnew_pkg::THMULTI,
+  parameter int unsigned              NumPipeRegs   = 0,
+  parameter fpnew_pkg::pipe_config_t  PipeConfig    = fpnew_pkg::BEFORE,
+  parameter logic                     ExtRegEna     = 1'b0,
+  parameter type                      TagType       = logic,
   // Do not change
   localparam int unsigned NUM_OPERANDS = fpnew_pkg::num_operands(OpGroup),
   localparam int unsigned NUM_FORMATS  = fpnew_pkg::NUM_FP_FORMATS,
@@ -63,19 +63,27 @@ module fpnew_opgroup_multifmt_slice #(
   // Indication of valid data in flight
   output logic                                    busy_o,
   // External register enable override
-  input  logic [ExtRegEnaWidth-1:0]               reg_ena_i
+  input  logic [ExtRegEnaWidth-1:0]               reg_ena_i,
+  // Early valid for external structural hazard generation
+  output logic                                    early_out_valid_o
 );
 
-  if ((OpGroup == fpnew_pkg::DIVSQRT) && !PulpDivsqrt &&
-      !((FpFmtConfig[0] == 1) && (FpFmtConfig[1:NUM_FORMATS-1] == '0))) begin
-    $fatal(1, "T-Head-based DivSqrt unit supported only in FP32-only configurations. \
-Set PulpDivsqrt to 1 not to use the PULP DivSqrt unit \
-or set Features.FpFmtMask to support only FP32");
+  if ((OpGroup == fpnew_pkg::DIVSQRT)) begin
+    if (!(DivSqrtSel inside {fpnew_pkg::TH32, fpnew_pkg::THMULTI})) begin
+      $fatal(1, "DivSqrtSel uses a reserved encoding. Set DivSqrtSel = TH32 or THMULTI");
+    end else if ((DivSqrtSel == fpnew_pkg::TH32) && !((FpFmtConfig[0] == 1) && (FpFmtConfig[1:NUM_FORMATS-1] == '0))) begin
+      $fatal(1, "T-Head-based DivSqrt unit supported only in FP32-only configurations. \
+Set DivSqrtSel = THMULTI to use a multi-format divider");
+    end else if ((DivSqrtSel == fpnew_pkg::THMULTI) && (FpFmtConfig[3] == 1'b1)) begin
+      $warning("The DivSqrt unit of C910 (instantiated by DivSqrtSel = THMULTI) does not support \
+FP8. No DivSqrt unit supports div/sqrt operations on FP8.");
+    end
   end
 
   localparam int unsigned MAX_FP_WIDTH   = fpnew_pkg::max_fp_width(FpFmtConfig);
   localparam int unsigned MAX_INT_WIDTH  = fpnew_pkg::max_int_width(IntFmtConfig);
   localparam int unsigned NUM_LANES = fpnew_pkg::max_num_lanes(Width, FpFmtConfig, 1'b1);
+  localparam int unsigned NUM_DIVSQRT_LANES = fpnew_pkg::num_divsqrt_lanes(Width, FpFmtConfig, 1'b1, DivSqrtSel);
   localparam int unsigned NUM_INT_FORMATS = fpnew_pkg::NUM_INT_FORMATS;
   // We will send the format information along with the data
   localparam int unsigned FMT_BITS =
@@ -104,6 +112,8 @@ or set Features.FpFmtMask to support only FP32");
   logic   [NUM_LANES-1:0]               lane_masks;
   logic   [NUM_LANES-1:0][AUX_BITS-1:0] lane_aux; // only the first one is actually used
   logic   [NUM_LANES-1:0]               lane_busy; // dito
+  logic   [NUM_LANES-1:0]               lane_early_out_valid;
+
 
   logic                result_is_vector;
   logic [FMT_BITS-1:0] result_fmt;
@@ -179,7 +189,7 @@ or set Features.FpFmtMask to support only FP32");
     logic [LANE_WIDTH-1:0] local_result; // lane-local results
 
     // Generate instances only if needed, lane 0 always generated
-    if ((lane == 0) || EnableVectors) begin : active_lane
+    if ((lane == 0) || (EnableVectors & (!(OpGroup == fpnew_pkg::DIVSQRT && (lane >= NUM_DIVSQRT_LANES))))) begin : active_lane
       logic in_valid, out_valid, out_ready; // lane-local handshake
 
       logic [NUM_OPERANDS-1:0][LANE_WIDTH-1:0] local_operands;  // lane-local oprands
@@ -192,7 +202,7 @@ or set Features.FpFmtMask to support only FP32");
       always_comb begin : prepare_input
         for (int unsigned i = 0; i < NUM_OPERANDS; i++) begin
           if (i == 2) begin
-            local_operands[i] = operands_i[i] >> LANE*fpnew_pkg::fp_width(dst_fmt_i);
+            local_operands[i] = operands_i[i] >> LANE*fpnew_pkg::fp_width(op_i == fpnew_pkg::ADDS ? src_fmt_i : dst_fmt_i);
           end else begin
             local_operands[i] = operands_i[i] >> LANE*fpnew_pkg::fp_width(src_fmt_i);
           end
@@ -229,33 +239,35 @@ or set Features.FpFmtMask to support only FP32");
         ) i_fpnew_fma_multi (
           .clk_i,
           .rst_ni,
-          .operands_i      ( local_operands  ),
+          .operands_i       ( local_operands                                  ),
           .is_boxed_i,
           .rnd_mode_i,
           .op_i,
           .op_mod_i,
           .src_fmt_i,
+          .src2_fmt_i       ( op_i == fpnew_pkg::ADDS ? src_fmt_i : dst_fmt_i ),
           .dst_fmt_i,
           .tag_i,
-          .mask_i          ( simd_mask_i[lane]   ),
-          .aux_i           ( aux_data            ),
-          .in_valid_i      ( in_valid            ),
-          .in_ready_o      ( lane_in_ready[lane] ),
+          .mask_i           ( simd_mask_i[lane]                               ),
+          .aux_i            ( aux_data                                        ),
+          .in_valid_i       ( in_valid                                        ),
+          .in_ready_o       ( lane_in_ready[lane]                             ),
           .flush_i,
-          .result_o        ( op_result           ),
-          .status_o        ( op_status           ),
-          .extension_bit_o ( lane_ext_bit[lane]  ),
-          .tag_o           ( lane_tags[lane]     ),
-          .mask_o          ( lane_masks[lane]    ),
-          .aux_o           ( lane_aux[lane]      ),
-          .out_valid_o     ( out_valid           ),
-          .out_ready_i     ( out_ready           ),
-          .busy_o          ( lane_busy[lane]     ),
-          .reg_ena_i
+          .result_o         ( op_result                                       ),
+          .status_o         ( op_status                                       ),
+          .extension_bit_o  ( lane_ext_bit[lane]                              ),
+          .tag_o            ( lane_tags[lane]                                 ),
+          .mask_o           ( lane_masks[lane]                                ),
+          .aux_o            ( lane_aux[lane]                                  ),
+          .out_valid_o      ( out_valid                                       ),
+          .out_ready_i      ( out_ready                                       ),
+          .busy_o           ( lane_busy[lane]                                 ),
+          .reg_ena_i,
+          .early_out_valid_o( lane_early_out_valid[lane]                      )
         );
 
       end else if (OpGroup == fpnew_pkg::DIVSQRT) begin : lane_instance
-        if (!PulpDivsqrt && LANE_FORMATS[0] && (LANE_FORMATS[1:fpnew_pkg::NUM_FP_FORMATS-1] == '0)) begin
+         if (DivSqrtSel == fpnew_pkg::TH32 && LANE_FORMATS[0] && (LANE_FORMATS[1:fpnew_pkg::NUM_FP_FORMATS-1] == '0)) begin : gen_th32_e906_divsqrt
           // The T-head-based DivSqrt unit is supported only in FP32-only configurations
           fpnew_divsqrt_th_32 #(
             .NumPipeRegs ( NumPipeRegs          ),
@@ -265,36 +277,37 @@ or set Features.FpFmtMask to support only FP32");
           ) i_fpnew_divsqrt_multi_th (
             .clk_i,
             .rst_ni,
-            .operands_i      ( local_operands[1:0] ), // 2 operands
-            .is_boxed_i      ( is_boxed_2op        ), // 2 operands
+            .operands_i       ( local_operands[1:0] ), // 2 operands
+            .is_boxed_i       ( is_boxed_2op        ), // 2 operands
             .rnd_mode_i,
             .op_i,
             .tag_i,
-            .mask_i          ( simd_mask_i[lane]   ),
-            .aux_i           ( aux_data            ),
-            .in_valid_i      ( in_valid            ),
-            .in_ready_o      ( lane_in_ready[lane] ),
+            .mask_i           ( simd_mask_i[lane]   ),
+            .aux_i            ( aux_data            ),
+            .in_valid_i       ( in_valid            ),
+            .in_ready_o       ( lane_in_ready[lane] ),
             .flush_i,
-            .result_o        ( op_result           ),
-            .status_o        ( op_status           ),
-            .extension_bit_o ( lane_ext_bit[lane]  ),
-            .tag_o           ( lane_tags[lane]     ),
-            .mask_o          ( lane_masks[lane]    ),
-            .aux_o           ( lane_aux[lane]      ),
-            .out_valid_o     ( out_valid           ),
-            .out_ready_i     ( out_ready           ),
-            .busy_o          ( lane_busy[lane]     ),
-            .reg_ena_i
+            .result_o         ( op_result           ),
+            .status_o         ( op_status           ),
+            .extension_bit_o  ( lane_ext_bit[lane]  ),
+            .tag_o            ( lane_tags[lane]     ),
+            .mask_o           ( lane_masks[lane]    ),
+            .aux_o            ( lane_aux[lane]      ),
+            .out_valid_o      ( out_valid           ),
+            .out_ready_i      ( out_ready           ),
+            .busy_o           ( lane_busy[lane]     ),
+            .reg_ena_i,
+            .early_out_valid_o( lane_early_out_valid[lane] )
           );
-        end else begin
-          fpnew_divsqrt_multi #(
+        end else begin : gen_thmulti_c910_divsqrt
+          fpnew_divsqrt_th_64_multi #(
             .FpFmtConfig ( LANE_FORMATS         ),
             .NumPipeRegs ( NumPipeRegs          ),
             .PipeConfig  ( PipeConfig           ),
             .TagType     ( TagType              ),
             .AuxType     ( logic [AUX_BITS-1:0] )
-          ) i_fpnew_divsqrt_multi (
-            .clk_i,
+          ) i_fpnew_divsqrt_th_64_c910 (
+           .clk_i,
             .rst_ni,
             .operands_i       ( local_operands[1:0] ), // 2 operands
             .is_boxed_i       ( is_boxed_2op        ), // 2 operands
@@ -304,7 +317,7 @@ or set Features.FpFmtMask to support only FP32");
             .tag_i,
             .mask_i           ( simd_mask_i[lane]   ),
             .aux_i            ( aux_data            ),
-            .vectorial_op_i   ( vectorial_op        ),
+            .vectorial_op_i   ( vectorial_op        ), // synchronize only vectorial operations
             .in_valid_i       ( in_valid            ),
             .in_ready_o       ( lane_in_ready[lane] ),
             .divsqrt_done_o   ( divsqrt_done[lane]  ),
@@ -321,9 +334,11 @@ or set Features.FpFmtMask to support only FP32");
             .out_valid_o      ( out_valid           ),
             .out_ready_i      ( out_ready           ),
             .busy_o           ( lane_busy[lane]     ),
-            .reg_ena_i
+            .reg_ena_i,
+            .early_out_valid_o( lane_early_out_valid[lane] )
           );
         end
+
       end else if (OpGroup == fpnew_pkg::NONCOMP) begin : lane_instance
 
       end else if (OpGroup == fpnew_pkg::CONV) begin : lane_instance
@@ -346,21 +361,22 @@ or set Features.FpFmtMask to support only FP32");
           .dst_fmt_i,
           .int_fmt_i,
           .tag_i,
-          .mask_i          ( simd_mask_i[lane]   ),
-          .aux_i           ( aux_data            ),
-          .in_valid_i      ( in_valid            ),
-          .in_ready_o      ( lane_in_ready[lane] ),
+          .mask_i           ( simd_mask_i[lane]   ),
+          .aux_i            ( aux_data            ),
+          .in_valid_i       ( in_valid            ),
+          .in_ready_o       ( lane_in_ready[lane] ),
           .flush_i,
-          .result_o        ( op_result           ),
-          .status_o        ( op_status           ),
-          .extension_bit_o ( lane_ext_bit[lane]  ),
-          .tag_o           ( lane_tags[lane]     ),
-          .mask_o          ( lane_masks[lane]    ),
-          .aux_o           ( lane_aux[lane]      ),
-          .out_valid_o     ( out_valid           ),
-          .out_ready_i     ( out_ready           ),
-          .busy_o          ( lane_busy[lane]     ),
-          .reg_ena_i
+          .result_o         ( op_result           ),
+          .status_o         ( op_status           ),
+          .extension_bit_o  ( lane_ext_bit[lane]  ),
+          .tag_o            ( lane_tags[lane]     ),
+          .mask_o           ( lane_masks[lane]    ),
+          .aux_o            ( lane_aux[lane]      ),
+          .out_valid_o      ( out_valid           ),
+          .out_ready_i      ( out_ready           ),
+          .busy_o           ( lane_busy[lane]     ),
+          .reg_ena_i,
+          .early_out_valid_o( lane_early_out_valid[lane] )
         );
       end // ADD OTHER OPTIONS HERE
 
@@ -374,6 +390,7 @@ or set Features.FpFmtMask to support only FP32");
 
     // Otherwise generate constant sign-extension
     end else begin : inactive_lane
+      assign lane_early_out_valid[lane] = 1'b0; // unused lane
       assign lane_out_valid[lane] = 1'b0; // unused lane
       assign lane_in_ready[lane]  = 1'b0; // unused lane
       assign lane_aux[lane]       = 1'b0; // unused lane
@@ -484,12 +501,12 @@ or set Features.FpFmtMask to support only FP32");
     assign conv_target_q = '0;
   end
 
-  if (PulpDivsqrt) begin
+  if ((DivSqrtSel != fpnew_pkg::TH32) && !ExtRegEna) begin
     // Synch lanes if there is more than one
-    assign simd_synch_rdy  = EnableVectors ? &divsqrt_ready : divsqrt_ready[0];
-    assign simd_synch_done = EnableVectors ? &divsqrt_done  : divsqrt_done[0];
+    assign simd_synch_rdy  = EnableVectors ? &divsqrt_ready[NUM_DIVSQRT_LANES-1:0] : divsqrt_ready[0];
+    assign simd_synch_done = EnableVectors ? &divsqrt_done[NUM_DIVSQRT_LANES-1:0]  : divsqrt_done[0];
   end else begin
-    // Unused (alternative divider only supported for scalar FP32 divsqrt)
+    // Unused (TH32 divider only supported for scalar FP32 divsqrt)
     assign simd_synch_rdy  = '0;
     assign simd_synch_done = '0;
   end
@@ -506,6 +523,7 @@ or set Features.FpFmtMask to support only FP32");
   assign extension_bit_o = lane_ext_bit[0]; // don't care about upper ones
   assign tag_o           = lane_tags[0];    // don't care about upper ones
   assign busy_o          = (| lane_busy);
+  assign early_out_valid_o = |lane_early_out_valid;
 
   assign out_valid_o     = lane_out_valid[0]; // don't care about upper ones
 
