@@ -68,8 +68,28 @@ module fpnew_fma_multi #(
   // The super-format that can hold all formats
   localparam fpnew_pkg::fp_encoding_t SUPER_FORMAT = fpnew_pkg::super_format(FpFmtConfig);
 
+  // The product of two subnormal multiplicands can have its leading one near the bottom of the
+  // datapath. Widen the internal mantissa so that every destination format still finds its round
+  // bit inside the datapath, unless such products are below its subnormal range anyway.
+  function automatic int unsigned min_man_bits(fpnew_pkg::fmt_logic_t cfg);
+    automatic int unsigned res = fpnew_pkg::super_format(cfg).man_bits;
+    for (int unsigned s = 0; s < NUM_FORMATS; s++) begin
+      for (int unsigned d = 0; d < NUM_FORMATS; d++) begin
+        if (cfg[s] && cfg[d]) begin
+          automatic int ps   = fpnew_pkg::man_bits(fpnew_pkg::fp_format_e'(s)) + 1;
+          automatic int pd   = fpnew_pkg::man_bits(fpnew_pkg::fp_format_e'(d)) + 1;
+          automatic int mins = 1 - int'(fpnew_pkg::bias(fpnew_pkg::fp_format_e'(s)));
+          automatic int mind = 1 - int'(fpnew_pkg::bias(fpnew_pkg::fp_format_e'(d)));
+          automatic int need = fpnew_pkg::minimum(2*ps + pd, 2*mins - mind + pd + 2);
+          if (need > 2*int'(res + 1)) res = (need + 1) / 2 - 1;
+        end
+      end
+    end
+    return res;
+  endfunction
+
   localparam int unsigned SUPER_EXP_BITS = SUPER_FORMAT.exp_bits;
-  localparam int unsigned SUPER_MAN_BITS = SUPER_FORMAT.man_bits;
+  localparam int unsigned SUPER_MAN_BITS = min_man_bits(FpFmtConfig);
 
   // Precision bits 'p' include the implicit bit
   localparam int unsigned PRECISION_BITS = SUPER_MAN_BITS + 1;
