@@ -93,11 +93,11 @@ package fpnew_pkg;
       INT64: return 64;
       default: begin
         // pragma translate_off
-        $fatal(1, "Invalid INT format supplied");
+        if (!$isunknown(ifmt)) $fatal(1, "Invalid INT format supplied");
         // pragma translate_on
         // just return any integer to avoid any latches
         // hopefully this error is caught by simulation
-        return INT8;
+        return 8;
       end
     endcase
   endfunction
@@ -120,8 +120,19 @@ package fpnew_pkg;
     FMADD, FNMSUB, ADD, MUL,     // ADDMUL operation group
     DIV, SQRT,                   // DIVSQRT operation group
     SGNJ, MINMAX, CMP, CLASSIFY, // NONCOMP operation group
-    F2F, F2I, I2F, CPKAB, CPKCD  // CONV operation group
+    F2F, F2I, I2F, CPKAB, CPKCD, // CONV operation group
+    ADDS                         // ADDMUL operation group (ADDS is added here to preserve bit encoding of operations)
   } operation_e;
+
+  // -------------
+  // DIVSQRT UNIT
+  // -------------
+  typedef enum logic[1:0] {
+    RSRVD0  = 2'd0, // Reserved
+    TH32    = 2'd1, // "TH32" instantiates the E906 DivSqrt unit supports only FP32 (no SIMD support)
+    THMULTI = 2'd2, // "THMULTI" instantiates the C910 DivSqrt unit supports FP64, FP32, FP16, FP16ALT and SIMD operations
+    RSRVD3  = 2'd3  // Reserved
+  } divsqrt_unit_t;
 
   // -------------------
   // RISC-V FP-SPECIFIC
@@ -367,11 +378,11 @@ package fpnew_pkg;
   // Returns the operation group of the given operation
   function automatic opgroup_e get_opgroup(operation_e op);
     unique case (op)
-      FMADD, FNMSUB, ADD, MUL:     return ADDMUL;
-      DIV, SQRT:                   return DIVSQRT;
-      SGNJ, MINMAX, CMP, CLASSIFY: return NONCOMP;
-      F2F, F2I, I2F, CPKAB, CPKCD: return CONV;
-      default:                     return NONCOMP;
+      FMADD, FNMSUB, ADD, ADDS, MUL: return ADDMUL;
+      DIV, SQRT:                     return DIVSQRT;
+      SGNJ, MINMAX, CMP, CLASSIFY:   return NONCOMP;
+      F2F, F2I, I2F, CPKAB, CPKCD:   return CONV;
+      default:                       return NONCOMP;
     endcase
   endfunction
 
@@ -394,6 +405,13 @@ package fpnew_pkg;
   // Returns the maximum number of lanes in the FPU according to width, format config and vectors
   function automatic int unsigned max_num_lanes(int unsigned width, fmt_logic_t cfg, logic vec);
     return vec ? width / min_fp_width(cfg) : 1; // if no vectors, only one lane
+  endfunction
+
+    // Returns the maximum number of lanes in the FPU according to width, format config and vectors
+  function automatic int unsigned num_divsqrt_lanes(int unsigned width, fmt_logic_t cfg, logic vec, divsqrt_unit_t DivSqrtSel);
+    automatic fmt_logic_t cfg_tmp;
+    cfg_tmp = (DivSqrtSel == THMULTI) ? cfg & 5'b11101 : cfg;
+    return vec ? width / min_fp_width(cfg_tmp) : 1; // if no vectors, only one lane
   endfunction
 
   // Returns a mask of active FP formats that are present in lane lane_no of a multiformat slice

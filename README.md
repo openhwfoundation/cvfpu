@@ -1,15 +1,15 @@
-# FPnew - New Floating-Point Unit with Transprecision Capabilities
+# CVFPU - the CORE-V Floating-Point Unit with Transprecision Capabilities
 
 Parametric floating-point unit with support for standard RISC-V formats and operations as well as transprecision formats, written in SystemVerilog.
 
-Maintainers: Pasquale Davide Schiavone <davide@openhwgroup.org>, Pascal Gouedo <pascal.gouedo@dolphin.fr><br>
-Authors: Stefan Mach <smach@iis.ee.ethz.ch>, Luca Bertaccini <lbertaccini@iis.ee.ethz.ch>
+Originally developed by Stefan Mach <smach@iis.ee.ethz.ch> and Luca Bertaccini <lbertaccini@iis.ee.ethz.ch> as the FPnew project.<br>
+Later transfered to the OpenHW Foundation and rebranded as CVFPU.<br>
+Past maintainers: Pasquale Davide Schiavone, Pascal Gouedo.
 
 ## Features
 
-The FPU is a parametric design that allows generating FP hardware units for various use cases.
-Even though mainly designed for use in RISC-V processors, the FPU or its sub-blocks can easily be utilized in other environments.
-Our design aims to be compliant with IEEE 754-2008 and provides the following features:
+The CVFPU is a parametric design that allows generating FP hardware units for various use cases.
+CVFPU is compliant with IEEE 754-2008 and provides the following features:
 
 ### Formats
 Any IEEE 754-2008 style binary floating-point format can be supported, including single-, double-, quad- and half-precision (`binary32`, `binary64`, `binary128`, `binary16`).
@@ -22,9 +22,9 @@ Multiple integer formats with arbitrary number of bits (as source or destionatio
 - Addition/Subtraction
 - Multiplication
 - Fused multiply-add in four flavours (`fmadd`, `fmsub`, `fnmadd`, `fnmsub`)
-- Division<sup>1,2</sup>
-- Square root<sup>1,2</sup>
-- Minimum/Maximum<sup>3</sup>
+- Division<sup>1</sup>
+- Square root<sup>1</sup>
+- Minimum/Maximum<sup>2</sup>
 - Comparisons
 - Sign-Injections (`copy`, `abs`, `negate`, `copySign` etc.)
 - Conversions among all supported FP formats
@@ -38,9 +38,8 @@ E.g.: Support for double-precision (64bit) operations and two simultaneous singl
 
 It is also possible to generate only a subset of operations if e.g. divisions are not needed.
 
-<sup>1</sup>Some compliance issues with IEEE 754-2008 are currently known to exist for the PULP DivSqrt unit (Rounding mismatches have been reported in GitHub issues. This can lead to results being off by 1ulp, and the inexact flag not being properly raised in these cases as well)<br>
-<sup>2</sup>Two DivSqrt units are supported: the multi-format PULP DivSqrt unit and a 32-bit unit integrated from the T-Head OpenE906. The `PulpDivsqrt` parameter can be set to 1 or 0 to select the former or the latter unit, respectively.<br>
-<sup>3</sup>Implementing IEEE 754-201x `minimumNumber` and `maximumNumber`, respectively
+<sup>1</sup>Two DivSqrt units are supported, selected by the `DivSqrtSel` parameter: `THMULTI`, a multi-format unit (FP64, FP32, FP16, FP16ALT, packed-SIMD) integrated from the T-Head OpenC910, and `TH32`, an FP32-only unit integrated from the T-Head OpenE906. FP8 division and square root are not supported.<br>
+<sup>2</sup>Implementing IEEE 754-201x `minimumNumber` and `maximumNumber`, respectively
 
 ### Rounding modes
 All IEEE 754-2008 rounding modes are supported, namely
@@ -62,17 +61,17 @@ All IEEE 754-2008 status flags are supported, namely
 
 ### Dependencies
 
-FPnew currently depends on the following:
+CVFPU currently depends on the following:
 - `lzc` and `rr_arb_tree` from the `common_cells` repository (https://github.com/pulp-platform/common_cells.git)
-- optional: Divider and square-root unit from the `fpu-div-sqrt-mvp` repository (https://github.com/pulp-platform/fpu_div_sqrt_mvp.git)
 
-These two repositories are included in the source code directory as git submodules, use
+This repository is included in the source code directory as a git submodule, use
 ```bash
 git submodule update --init --recursive
 ```
-if you want to load these dependencies there.
+if you want to load this dependency there.
 
-Consider using [Bender](https://github.com/fabianschuiki/bender.git) for managing dependencies in your projects. FPnew comes with Bender support!
+Consider using [Bender](https://github.com/fabianschuiki/bender.git) for managing dependencies in your projects.
+CVFPU comes with Bender support!
 
 ### Usage
 
@@ -88,8 +87,7 @@ It is discouraged to `import` all of `fpnew_pkg` into your source files. Instead
 fpnew_top #(
   .Features       ( fpnew_pkg::RV64D          ),
   .Implementation ( fpnew_pkg::DEFAULT_NOREGS ),
-  .TagType        ( logic                     ),
-  .PulpDivsqrt    ( 1'b1                      )
+  .TagType        ( logic                     )
 ) i_fpnew_top (
   .clk_i,
   .rst_ni,
@@ -111,22 +109,14 @@ fpnew_top #(
   .tag_o,
   .out_valid_o,
   .out_ready_i,
-  .busy_o
+  .busy_o,
+  .early_valid_o
 );
 ```
 
 ### Documentation
 
-More in-depth documentation on the FPnew configuration, interfaces and architecture is provided in [`docs/README.md`](docs/README.md).
-
-### Issues and Contributing
-
-In case you find any issues with FPnew that have not been reported yet, don't hesitate to open a new [issue](https://github.com/pulp-platform/fpnew/issues) here on Github.
-Please, don't use the issue tracker for support questions.
-Instead, consider contacting the maintainers or consulting the [PULP forums](https://pulp-platform.org/community/index.php).
-
-In case you would like to contribute to the project, please refer to the contributing guidelines in [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) before opening a pull request.
-
+More in-depth documentation on the CVFPU configuration, interfaces and architecture is provided in [`docs/README.md`](docs/README.md).
 
 ### Repository Structure
 
@@ -138,15 +128,23 @@ This means that the `master` branch is considered stable and used to publish rel
 
 Furthermore, this repository tries to adhere to [SemVer](https://semver.org/), as outlined in the [changelog](docs/CHANGELOG.md).
 
+## CVFPU Validation and Verification
+
+The `tb/` folder contains [FlexFloat](https://github.com/oprecomp/flexfloat),
+a reference model used during early development, which is no longer
+maintained. CVFPU is verified in a dedicated UVM verification environment:
+[cvfpu-uvm](https://github.com/openhwfoundation/cvfpu-uvm).
+
 ## Licensing
 
-FPnew is released under the *SolderPad Hardware License*, which is a permissive license based on Apache 2.0. Please refer to the [SolderPad license file](LICENSE.solderpad) for further information.
+CVFPU is released under the *SolderPad Hardware License*, which is a permissive license based on Apache 2.0. Please refer to the [SolderPad license file](LICENSE.solderpad) for further information.
 
-The T-Head E906 DivSqrt unit, integrated into FPnew in [`vendor/opene906`](vendor/opene906), is reseased under the *Apache License, Version 2.0*. Please refer to the [Apache 2.0 license file](LICENSE.apache) for further information.
+The T-Head E906 DivSqrt unit, integrated into CVFPU in [`vendor/opene906`](vendor/opene906), is reseased under the *Apache License, Version 2.0*. Please refer to the [Apache 2.0 license file](LICENSE.apache) for further information.
 
 ## Publication
 
-If you use FPnew in your work, you can cite us:
+If you use CVFPU in your work, please cite the OpenHW Foundation and the PULP-Platform team.
+Citations for the 'FPnew' project are below:
 
 <details>
 <summary>FPnew Publication</summary>
@@ -171,7 +169,7 @@ If you use FPnew in your work, you can cite us:
 
 ## Acknowledgement
 
-This project has received funding from the European Union's Horizon 2020 research and innovation programme under grant agreement No 732631.
+The 'FPnew' project received funding from the European Union's Horizon 2020 research and innovation programme under grant agreement No 732631.
 
 For further information, visit [oprecomp.eu](http://oprecomp.eu).
 

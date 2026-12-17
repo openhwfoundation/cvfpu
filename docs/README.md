@@ -1,6 +1,11 @@
-# FPnew Documentation
+# CVFPU Documentation
 
-FPnew is a parametric floating-point unit which supports standard RISC-V operations as well as transprecision formats, written in SystemVerilog.
+CVFPU is a parametric floating-point unit which supports standard RISC-V operations as well as transprecision formats, written in SystemVerilog.
+
+> [!NOTE]
+> This and other documents, as well as the RTL source code, reference 'FPnew'.
+> FPnew was the project name before this repository was transferred to the OpenHW Foundation.
+> For the purposes of this document, CVFPU and FPnew are synonymous.
 
 **Table of Contents**
 - [Top-Level Interface](#top-level-interface)
@@ -22,7 +27,7 @@ FPnew is a parametric floating-point unit which supports standard RISC-V operati
 ## Top-Level Interface
 
 The top-level module of the FPU is `fpnew_top` and its interface is further described in this section.
-FPnew uses a synchronous interface using handshaking to transfer data into and out of the FPU.
+CVFPU uses a synchronous interface using handshaking to transfer data into and out of the FPU.
 
 All array types are packed due to poor support of unpacked arrays in some EDA tools.
 SystemVerilog `interface`s are not used due to poor support in some EDA tools.
@@ -33,14 +38,14 @@ SystemVerilog `interface`s are not used due to poor support in some EDA tools.
 The configuration parameters use data types defined in `fpnew_pkg` which are structs containing multi-dimensional arrays of custom enumeration types.
 For more in-depth explanations on how to configure the unit and the layout of the types used, please refer to the [Configuration Section](#configuration).
 
-|  Parameter Name  |                                                         Description                                                           |
-|------------------|-------------------------------------------------------------------------------------------------------------------------------|
-| `Features`       | Specifies the features of the FPU, such as the set of supported formats and operations.                                       |
-| `Implementation` | Allows to control how the above features are implemented, such as the number of pipeline stages and architecture of subunits  |
-| `PulpDivsqrt`    | Enables T-head-based DivSqrt unit when set to 0. Supported for FP32-only instances                                            |
-| `TagType`        | The SystemVerilog data type of the operation tag                                                                              |
-| `TrueSIMDClass`  | If enabled, the result of a classify operation in vectorial mode will be RISC-V compliant if each output has at least 10 bits |
-| `EnableSIMDMask` | Enable the RISC-V floating-point status flags masking of inactive vectorial lanes. When disabled, `simd_mask_i` is inactive   |
+|  Parameter Name  |                                                         Description                                                          |
+|------------------|------------------------------------------------------------------------------------------------------------------------------|
+| `Features`       | Specifies the features of the FPU, such as the set of supported formats and operations.                                      |
+| `Implementation` | Allows to control how the above features are implemented, such as the number of pipeline stages and architecture of subunits |
+| `DivSqrtSel`     | Chooses between the two supported DivSqrt units                                                                              |
+| `TagType`        | The SystemVerilog data type of the operation tag                                                                             |
+| `TrueSIMDClass`  | If enabled, the result of a classify operation in vectorial mode will be RISC-V compliant if each output has at least 10 bits|
+| `EnableSIMDMask` | Enable the RISC-V floating-point status flags masking of inactive vectorial lanes. When disabled, `simd_mask_i` is inactive  |
 
 ### Ports
 
@@ -70,6 +75,7 @@ As the width of some input/output signals is defined by the configuration, it is
 | `out_valid_o`    | out       | `logic`              | Output data valid (see [Handshake](#handshake-interface))      |
 | `out_ready_i`    | in        | `logic`              | Output interface ready (see [Handshake](#handshake-interface)) |
 | `busy_o`         | out       | `logic`              | FPU operation in flight                                        |
+| `early_valid_o`  | out       | `logic`              | Output data valid in the next cycle                            |
 
 #### Data Types
 
@@ -95,6 +101,7 @@ Enumeration of type `logic [2:0]` holding available rounding modes, encoded for 
 Enumeration of type `logic [3:0]` holding the FP operation.
 The operation modifier `op_mod_i` can change the operation carried out.
 Unless noted otherwise, the first operand `op[0]` is used for the operation.
+Unless noted otherwise, `op[0]` and `op[1]` are given in source FP format and `op[2]` is given in destination FP format.
 
 | Enumerator | Modifier |                                                                                                    Operation                                                                                                     |
 |------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -102,8 +109,8 @@ Unless noted otherwise, the first operand `op[0]` is used for the operation.
 | `FMADD`    | `1`      | Fused multiply-subtract (`(op[0] * op[1]) - op[2]`)                                                                                                                                                              |
 | `FNMSUB`   | `0`      | Negated fused multiply-subtract (`-(op[0] * op[1]) + op[2]`)                                                                                                                                                     |
 | `FNMSUB`   | `1`      | Negated fused multiply-add (`-(op[0] * op[1]) - op[2]`)                                                                                                                                                          |
-| `ADD`      | `0`      | Addition (`op[1] + op[2]`) *note the operand indices*                                                                                                                                                            |
-| `ADD`      | `1`      | Subtraction (`op[1] - op[2]`) *note the operand indices*                                                                                                                                                         |
+| `ADD/ADDS` | `0`      | Addition (`op[1] + op[2]`) *note the operand indices*. For `ADD`, `op[1]` is in source FP format and `op[2]` in destination FP format (default). When `ADDS` is used, both operands are in source FP format.     |
+| `ADD/ADDS` | `1`      | Subtraction (`op[1] - op[2]`) *note the operand indices*. For `ADD`, `op[1]` is in source FP format and `op[2]` in destination FP format (default). When `ADDS` is used, both operands are in source FP format.  |
 | `MUL`      | `0`      | Multiplication (`op[0] * op[1]`)                                                                                                                                                                                 |
 | `DIV`      | `0`      | Division (`op[0] / op[1]`)                                                                                                                                                                                       |
 | `SQRT`     | `0`      | Square root                                                                                                                                                                                                      |
@@ -181,7 +188,7 @@ Narrow integer output values from the FPU are sign-extended, even if unsigned.
 
 ### Handshake Interface
 
-Both the input and output side of FPnew feature a `valid`/`ready` handshake interface which controls the flow of data into and out of the FPU.
+Both the input and output side of CVFPU feature a `valid`/`ready` handshake interface which controls the flow of data into and out of the FPU.
 The handshaking protocol is similar to ones used in common protocols such as AXI:
 
 - An asserted `valid` singnals that data on the corresponding interface is valid and stable.
@@ -197,7 +204,7 @@ The handshaking protocol is similar to ones used in common protocols such as AXI
 Operation tags are metadata accompanying an operation and can be used to link results back to the oprerations that produced them.
 Tags traverse the FPU without being modified, but always stay in sync with the operation they were issued with.
 
-Tags are an optional feature of FPnew and can be controlled by setting the `TagType` parameter as needed (usually a packed vector of `logic`, but can be any type).
+Tags are an optional feature of CVFPU and can be controlled by setting the `TagType` parameter as needed (usually a packed vector of `logic`, but can be any type).
 In order to disable the use of tags, set `TagType` to `logic` (the default value), and bind the `tag_i` port to a static value.
 Furthermore ensure that your synthesis tool removes static registers.
 
@@ -231,7 +238,7 @@ typedef struct packed {
 ```
 The fields of this struct behave as follows:
 
-##### `Width` - Datapath Wdith
+##### `Width` - Datapath Width
 
 Specifies the width of the FPU datapath and of the input and output data ports (`operands_i`/`result_o`).
 It must be larger or equal to the width of the widest enabled FP and integer format.
@@ -351,7 +358,19 @@ The configuration  `pipe_config_t` is an enumeration of type `logic [1:0]` holdi
 | `INSIDE`      | All registers are inserted at roughly the middle of the operational unit (if not possible, `BEFORE`) |
 | `DISTRIBUTED` | Registers are evenly distributed to `INSIDE`, `BEFORE`, and `AFTER` (if no `INSIDE`, all `BEFORE`)   |
 
-
+#### `Division and Square-Root Unit Selection`
+The `DivSqrtSel` parameter is used to choose between the supported DivSqrt units.
+No unit supports FP8: a warning is issued at elaboration if FP8 is enabled with `DivSqrtSel = THMULTI`.
+It is of type `divsqrt_unit_t`, which is defined as:
+```SystemVerilog
+typedef enum logic[1:0] {
+  RSRVD0  = 2'd0, // Reserved
+  TH32    = 2'd1, // "TH32" instantiates the E906 DivSqrt unit supports only FP32 (no SIMD support)
+  THMULTI = 2'd2, // "THMULTI" instantiates the C910 DivSqrt unit supports FP64, FP32, FP16, FP16ALT and SIMD operations
+  RSRVD3  = 2'd3  // Reserved
+} divsqrt_unit_t;
+```
+`TH32` and `THMULTI` keep their previous encodings. The reserved encodings stop elaboration with an error.
 
 ### Adding Custom Formats
 
@@ -377,31 +396,31 @@ No other changes should be necessary to the package or other source files of the
 
 ## Architecture
 
-The exact architecture of FPnew depends on the configuration through parameters.
+The exact architecture of CVFPU depends on the configuration through parameters.
 The main architectural traits as well as the effect of some parameters are described henceforth.
 
-The design philosophy begind FPnew is that the "plumbing" of the architecture is quite regular and generic and the actual operations that handle the data are located at the lowest level.
+The design philosophy begind CVFPU is that the "plumbing" of the architecture is quite regular and generic and the actual operations that handle the data are located at the lowest level.
 Handshaking is used to pass data through the hierarchy levels.
 As such, very fine-grained clock-gating can be applied to silence all parts of the architecture that are not actively contributing to useful work, significantly increasing energy efficiency.
 
 
 ### Top-Level
 
-The topmost level of hierarchy in FPnew is host to several operation group blocks as well as an output arbiter.
-The *operation group* is the highest level of grouping within FPnew and signifies a class of operations that can usually be executed on a single hardware unit - such as additions and multiplications usually being mapped to an FMA unit.
+The topmost level of hierarchy in CVFPU is host to several operation group blocks as well as an output arbiter.
+The *operation group* is the highest level of grouping within CVFPU and signifies a class of operations that can usually be executed on a single hardware unit - such as additions and multiplications usually being mapped to an FMA unit.
 
-![FPnew](fig/top_block.png)
+![CVFPU](fig/top_block.png)
 
-There are currently four operation groups in FPnew which are enumerated in `opgroup_e` as outlined in the following table:
+There are currently four operation groups in CVFPU which are enumerated in `opgroup_e` as outlined in the following table:
 
-| Enumerator |                  Description                  |         Associated Operations         |
-|------------|-----------------------------------------------|---------------------------------------|
-| `ADDMUL`   | Addition and Multiplication                   | `FMADD`, `FNMSUB`, `ADD`, `MUL`       |
-| `DIVSQRT`  | Division and Square Root                      | `DIV`, `SQRT`                         |
-| `NONCOMP`  | Non-Computational Operations like Comparisons | `SGNJ`, `MINMAX`, `CMP`, `CLASS`      |
-| `CONV`     | Conversions                                   | `F2I`, `I2F`, `F2F`, `CPKAB`, `CPKCD` |
+| Enumerator |                  Description                  |         Associated Operations           |
+|------------|-----------------------------------------------|-----------------------------------------|
+| `ADDMUL`   | Addition and Multiplication                   | `FMADD`, `FNMSUB`, `ADD`, `ADDS`, `MUL` |
+| `DIVSQRT`  | Division and Square Root                      | `DIV`, `SQRT`                           |
+| `NONCOMP`  | Non-Computational Operations like Comparisons | `SGNJ`, `MINMAX`, `CMP`, `CLASS`        |
+| `CONV`     | Conversions                                   | `F2I`, `I2F`, `F2F`, `CPKAB`, `CPKCD`   |
 
-Most architectural decisions for FPnew are made at very fine granularity.
+Most architectural decisions for CVFPU are made at very fine granularity.
 The big exception to this is the generation of vectorial hardware which is decided at top level through the `EnableVectors` parameter.
 
 
@@ -412,7 +431,7 @@ A unit type is selected for each format according to the settings in the `Implem
 Formats can either be implemented in a format-specific `PARALLEL` slice, or a multi-format `MERGED` slice.
 Both `PARALLEL` and `MERGED` slices can co-exist in case a subset of formats is assigned to both of the two options.
 
-![FPnew](fig/opgrp_block.png)
+![CVFPU](fig/opgrp_block.png)
 
 
 ### Format-Specific Slices (`PARALLEL`)
@@ -423,7 +442,7 @@ Results from all lanes are collected and assembled at the output of the slice.
 
 Implementing units as parallel slices usually yields best format-specific latency, however costs more in terms of area.
 
-![FPnew](fig/slice_block.png)
+![CVFPU](fig/slice_block.png)
 
 
 ### Multi-Format Slices (`MERGED`)
@@ -437,7 +456,7 @@ Implementing units as merged slices usually yields best total area, however cost
 
 When the `ADDMUL` block is implemented using the `MERGED` implementation, multi-format FMA (multiplication done in `src_format`, accumulation in `dst_format`) is automatically supported among all formats using `MERGED`.
 
-![FPnew](fig/multislice_block.png)
+![CVFPU](fig/multislice_block.png)
 
 
 ### Pipelining
